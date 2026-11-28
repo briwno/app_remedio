@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../config/app_config.dart';
 import '../models/notification_settings.dart';
-import '../services/storage_service.dart';
 import '../services/notification_service.dart';
+import '../services/storage_service.dart';
 
 class ConfiguracoesScreen extends StatefulWidget {
   final StorageService storage;
@@ -13,6 +15,8 @@ class ConfiguracoesScreen extends StatefulWidget {
 
 class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
   late NotificationSettings _settings;
+  WebPushStatus _webPushStatus = const WebPushStatus();
+  bool _processandoWebPush = false;
 
   static const _teal = Color(0xFF44B4A6);
   static const _accent = Color(0xFF9C7CDB);
@@ -24,6 +28,16 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
     super.initState();
     _settings = widget.storage.carregarNotificationSettings();
     widget.storage.addListener(_onDataChanged);
+    if (kIsWeb) {
+      _carregarStatusWebPush();
+    }
+  }
+
+  Future<void> _carregarStatusWebPush() async {
+    final status = await NotificationService.obterStatusWebPush();
+    if (mounted) {
+      setState(() => _webPushStatus = status);
+    }
   }
 
   @override
@@ -46,8 +60,12 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
     final remedios = widget.storage.carregarRemedios();
     final registrosHoje = widget.storage.registrosDoDia(DateTime.now());
     await NotificationService.agendarNotificacoesRemedios(remedios,
+        settings: novoSettings, registrosHoje: registrosHoje);
+    await NotificationService.sincronizarWebPushSeInscrito(
+      repository: widget.storage.repository,
       settings: novoSettings,
-      registrosHoje: registrosHoje);
+      remedios: remedios,
+    );
   }
 
   @override
@@ -173,101 +191,127 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
             ),
           ),
 
+          // Web Push (PWA) — exibido apenas no Web
+          if (kIsWeb)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: _buildWebPushCard(),
+              ),
+            ),
+
           // Teste de notificação
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 10,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    ListTile(
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                      leading: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: _accent.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: const Icon(Icons.science_rounded,
-                            color: _accent, size: 22),
+          if (!kIsWeb || _webPushStatus.supported)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.04),
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
                       ),
-                      title: const Text(
-                        'Testar notificação',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w600, color: _darkText),
-                      ),
-                      subtitle: Text(
-                        'Envia uma notificação de teste agora',
-                        style: TextStyle(color: Colors.grey[500], fontSize: 13),
-                      ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () {
-                        NotificationService.enviarNotificacaoTeste();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: const Text('Notificação de teste enviada!'),
-                            backgroundColor: _teal,
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12)),
+                    ],
+                  ),
+                  child: Column(
+                    children: [
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 20, vertical: 8),
+                        leading: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: _accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(14),
                           ),
-                        );
-                      },
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                      leading: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.orange.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(14),
+                          child: const Icon(Icons.science_rounded,
+                              color: _accent, size: 22),
                         ),
-                        child: const Icon(Icons.timer_rounded,
-                            color: Colors.orange, size: 22),
+                        title: const Text(
+                          'Testar notificação',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600, color: _darkText),
+                        ),
+                        subtitle: Text(
+                          kIsWeb
+                              ? 'Envia uma notificação de teste pelo navegador'
+                              : 'Envia uma notificação de teste agora',
+                          style:
+                              TextStyle(color: Colors.grey[500], fontSize: 13),
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () async {
+                          final ok =
+                              await NotificationService.enviarNotificacaoTeste();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? 'Notificação de teste enviada!'
+                                    : 'Permita as notificações no navegador para testar.',
+                              ),
+                              backgroundColor: ok ? _teal : Colors.orange,
+                              behavior: SnackBarBehavior.floating,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                            ),
+                          );
+                          if (kIsWeb) {
+                            await _carregarStatusWebPush();
+                          }
+                        },
                       ),
-                      title: const Text(
-                        'Testar em 5 segundos',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w600, color: _darkText),
-                      ),
-                      subtitle: Text(
-                        'Agenda notificação para 5s — pode fechar o app!',
-                        style: TextStyle(color: Colors.grey[500], fontSize: 13),
-                      ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () {
-                        NotificationService.agendarNotificacaoEm5Segundos();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: const Text(
-                                '⏱️ Notificação agendada! Pode fechar o app.'),
-                            backgroundColor: Colors.orange,
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12)),
+                      if (NotificationService.supportsLocalScheduling) ...[
+                        const Divider(height: 1),
+                        ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 20, vertical: 8),
+                          leading: Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: Colors.orange.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(Icons.timer_rounded,
+                                color: Colors.orange, size: 22),
                           ),
-                        );
-                      },
-                    ),
-                  ],
+                          title: const Text(
+                            'Testar em 5 segundos',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w600, color: _darkText),
+                          ),
+                          subtitle: Text(
+                            'Agenda notificação para 5s — pode fechar o app!',
+                            style: TextStyle(
+                                color: Colors.grey[500], fontSize: 13),
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            NotificationService
+                                .agendarNotificacaoEm5Segundos();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: const Text(
+                                    '⏱️ Notificação agendada! Pode fechar o app.'),
+                                backgroundColor: Colors.orange,
+                                behavior: SnackBarBehavior.floating,
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12)),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
 
           // Resumo ativo
           SliverToBoxAdapter(
@@ -279,6 +323,101 @@ class _ConfiguracoesScreenState extends State<ConfiguracoesScreen> {
 
           const SliverToBoxAdapter(child: SizedBox(height: 100)),
         ],
+      ),
+    );
+  }
+
+  Widget _buildWebPushCard() {
+    final precisaInstalarIos =
+        _webPushStatus.isIosBrowser && !_webPushStatus.standalone;
+    final podeAtivar = _webPushStatus.supported &&
+        !precisaInstalarIos &&
+        AppConfig.hasWebPushConfig &&
+        widget.storage.isRemoteConnected;
+
+    String subtitulo;
+    if (precisaInstalarIos) {
+      subtitulo =
+          'No iPhone, toque em Compartilhar > "Adicionar à Tela de Início" para habilitar Web Push.';
+    } else if (!_webPushStatus.supported) {
+      subtitulo = 'Este navegador não suporta Web Push.';
+    } else if (!AppConfig.hasWebPushConfig || !widget.storage.isRemoteConnected) {
+      subtitulo =
+          'Lembretes com o PWA fechado exigem backend Web Push configurado.';
+    } else if (_webPushStatus.subscribed) {
+      subtitulo = 'Ativo: lembretes enviados via Web Push pelo servidor.';
+    } else {
+      subtitulo = 'Ative para receber lembretes mesmo com o PWA fechado.';
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: ListTile(
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        leading: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: _teal.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Icon(Icons.notifications_on_rounded,
+              color: _teal, size: 22),
+        ),
+        title: const Text(
+          'Web Push (PWA)',
+          style: TextStyle(fontWeight: FontWeight.w600, color: _darkText),
+        ),
+        subtitle: Text(
+          subtitulo,
+          style: TextStyle(color: Colors.grey[600], fontSize: 13),
+        ),
+        trailing: _processandoWebPush
+            ? const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Switch(
+                value: _webPushStatus.subscribed,
+                activeThumbColor: _teal,
+                onChanged: podeAtivar
+                    ? (ativar) async {
+                        setState(() => _processandoWebPush = true);
+                        String? erro;
+                        if (ativar) {
+                          erro = await NotificationService.ativarWebPush(
+                            repository: widget.storage.repository,
+                            settings: _settings,
+                            remedios: widget.storage.carregarRemedios(),
+                          );
+                        } else {
+                          await NotificationService.desativarWebPush(
+                            repository: widget.storage.repository,
+                          );
+                        }
+                        await _carregarStatusWebPush();
+                        if (mounted) {
+                          setState(() => _processandoWebPush = false);
+                          if (erro != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(erro)),
+                            );
+                          }
+                        }
+                      }
+                    : null,
+              ),
       ),
     );
   }

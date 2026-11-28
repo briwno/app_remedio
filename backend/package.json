@@ -1,0 +1,16 @@
+{
+  "name": "app-remedio-backend",
+  "version": "1.0.0",
+  "description": "API HTTP e agendador Web Push para o PWA Remédios da Nanay",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pg": "^8.13.1",
+    "web-push": "^3.6.7"
+  }
+}

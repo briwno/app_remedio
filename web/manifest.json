@@ -1,11 +1,12 @@
 {
-    "name": "app_remedio",
-    "short_name": "app_remedio",
+    "name": "Remédios da Nanay",
+    "short_name": "Nanay",
     "start_url": ".",
+    "scope": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F0EBE3",
+    "theme_color": "#44B4A6",
+    "description": "Controle diário de remédios, histórico e lembretes.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

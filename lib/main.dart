@@ -1,29 +1,18 @@
 import 'dart:async';
 import 'dart:developer' as dev;
 import 'package:flutter/material.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'services/storage_service.dart';
+import 'screens/configuracoes_screen.dart';
+import 'screens/historico_screen.dart';
+import 'screens/home_screen.dart';
+import 'screens/remedios_screen.dart';
 import 'services/notification_service.dart';
 import 'services/permission_service.dart';
+import 'services/storage_service.dart';
 import 'services/update_service.dart';
-import 'screens/home_screen.dart';
-import 'screens/historico_screen.dart';
-import 'screens/remedios_screen.dart';
-import 'screens/configuracoes_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  try {
-    await dotenv.load();
-  } catch (e, st) {
-    dev.log(
-      'main: erro ao carregar .env, seguindo com modo local',
-      error: e,
-      stackTrace: st,
-    );
-  }
 
   final storage = StorageService();
   try {
@@ -51,7 +40,6 @@ void main() async {
 }
 
 Future<void> _agendarNotificacoesIniciais(StorageService storage) async {
-  // Agenda após o app subir para reduzir o custo crítico de abertura.
   final remedios = storage.carregarRemedios();
   final notifSettings = storage.carregarNotificationSettings();
   final registrosHoje = storage.registrosDoDia(DateTime.now());
@@ -60,6 +48,11 @@ Future<void> _agendarNotificacoesIniciais(StorageService storage) async {
       remedios,
       settings: notifSettings,
       registrosHoje: registrosHoje,
+    ).timeout(const Duration(seconds: 5));
+    await NotificationService.sincronizarWebPushSeInscrito(
+      repository: storage.repository,
+      settings: notifSettings,
+      remedios: remedios,
     ).timeout(const Duration(seconds: 5));
   } catch (e, st) {
     dev.log(
@@ -146,7 +139,7 @@ class _MainNavigationState extends State<MainNavigation> {
       RemediosScreen(storage: widget.storage),
       ConfiguracoesScreen(storage: widget.storage),
     ];
-    // Verifica permissões ao abrir o app
+
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await PermissionService.verificarEMostrarDialog(context);
       if (!mounted) return;

@@ -51,6 +51,11 @@ class _RemediosScreenState extends State<RemediosScreen> {
       settings: settings,
       registrosHoje: registrosHoje,
     );
+    NotificationService.sincronizarWebPushSeInscrito(
+      repository: widget.storage.repository,
+      settings: settings,
+      remedios: _remedios,
+    );
   }
 
   Future<void> _adicionarRemedio() async {

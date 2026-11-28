@@ -2,29 +2,41 @@ import 'dart:convert';
 import 'dart:developer' as dev;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../models/remedio.dart';
-import '../models/registro.dart';
+import '../config/app_config.dart';
 import '../models/notification_settings.dart';
-import 'database_service.dart';
+import '../models/registro.dart';
+import '../models/remedio.dart';
+import '../repositories/http_remedio_repository.dart';
+import '../repositories/local_remedio_repository.dart';
+import '../repositories/remedio_repository.dart';
 
 class StorageService extends ChangeNotifier {
   static const _remediosKey = 'remedios';
   static const _registrosKey = 'registros';
   static const _inicializadoKey = 'inicializado';
   static const _notifSettingsKey = 'notification_settings';
+  static const _mensagemPadrao = 'Cuide-se bem, Nanay! 💜';
 
+  final RemedioRepository _repository;
   late SharedPreferences _prefs;
-  String _mensagemDoDia = '';
+  String _mensagemDoDia = _mensagemPadrao;
+
+  StorageService({RemedioRepository? repository})
+      : _repository = repository ??
+            (AppConfig.hasRemoteApi
+                ? HttpRemedioRepository(baseUrl: AppConfig.apiBaseUrl)
+                : LocalRemedioRepository());
 
   String get mensagemDoDia => _mensagemDoDia;
+  bool get isRemoteConnected => _repository.isConnected;
+  RemedioRepository get repository => _repository;
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
 
-    // Conectar ao banco de dados online
-    await DatabaseService.init();
+    await _repository.init();
 
-    if (DatabaseService.isConnected) {
+    if (_repository.isConnected) {
       await _sincronizarComBanco();
       await atualizarMensagemDoDia();
     } else if (!(_prefs.getBool(_inicializadoKey) ?? false)) {
@@ -33,9 +45,9 @@ class StorageService extends ChangeNotifier {
     }
   }
 
-  /// Sincroniza dados entre o banco online e o cache local.
-  /// Se o banco tem dados, usa eles (fonte da verdade).
-  /// Se o banco está vazio e tem dados locais, envia para o banco.
+  /// Sincroniza dados entre a API HTTP remota e o cache local (`shared_preferences`).
+  /// Se o backend tem dados, usa eles (fonte da verdade).
+  /// Se o backend está vazio e há dados locais, envia para o backend.
   Future<void> _sincronizarComBanco() async {
     try {
       final remediosLocal = carregarRemedios();
@@ -43,9 +55,9 @@ class StorageService extends ChangeNotifier {
       final settingsLocal = carregarNotificationSettings();
 
       final resultados = await Future.wait<dynamic>([
-        DatabaseService.carregarRemedios(),
-        DatabaseService.carregarRegistros(),
-        DatabaseService.carregarNotificationSettings(),
+        _repository.carregarRemedios(),
+        _repository.carregarRegistros(),
+        _repository.carregarNotificationSettings(),
       ]);
 
       final remediosDb = resultados[0] as List<Remedio>;
@@ -54,39 +66,35 @@ class StorageService extends ChangeNotifier {
 
       // --- Remédios ---
       if (remediosDb.isNotEmpty) {
-        // Banco tem dados → atualiza cache local
         await _salvarRemediosLocal(remediosDb);
-        dev.log('Sync: ${remediosDb.length} remédios baixados do banco');
+        dev.log('Sync: ${remediosDb.length} remédios baixados da API');
       } else if (remediosLocal.isNotEmpty) {
-        // Banco vazio, local tem dados → envia para o banco
         for (final r in remediosLocal) {
-          await DatabaseService.salvarRemedio(r);
+          await _repository.salvarRemedio(r);
         }
-        dev.log('Sync: ${remediosLocal.length} remédios enviados ao banco');
+        dev.log('Sync: ${remediosLocal.length} remédios enviados à API');
       } else {
-        // Ambos vazios → criar padrão e salvar em ambos
         await _criarRemediosPadrao();
         final padrao = carregarRemedios();
         for (final r in padrao) {
-          await DatabaseService.salvarRemedio(r);
+          await _repository.salvarRemedio(r);
         }
       }
 
       // --- Registros ---
       if (registrosDb.isNotEmpty) {
         await _salvarRegistrosLocal(registrosDb);
-        dev.log('Sync: ${registrosDb.length} registros baixados do banco');
+        dev.log('Sync: ${registrosDb.length} registros baixados da API');
       } else if (registrosLocal.isNotEmpty) {
         for (final r in registrosLocal) {
-          await DatabaseService.adicionarRegistro(r);
+          await _repository.adicionarRegistro(r);
         }
-        dev.log('Sync: ${registrosLocal.length} registros enviados ao banco');
+        dev.log('Sync: ${registrosLocal.length} registros enviados à API');
       }
 
       // --- Notification Settings ---
-      final defaultSettings = const NotificationSettings();
+      const defaultSettings = NotificationSettings();
 
-      // Se o banco tem configuração personalizada, usa ela
       if (settingsDb.minutosAntes != defaultSettings.minutosAntes ||
           settingsDb.minutosDepois != defaultSettings.minutosDepois ||
           settingsDb.lembreteAntes != defaultSettings.lembreteAntes ||
@@ -95,7 +103,7 @@ class StorageService extends ChangeNotifier {
         await _salvarNotificationSettingsLocal(settingsDb);
       } else if (settingsLocal.minutosAntes != defaultSettings.minutosAntes ||
           settingsLocal.minutosDepois != defaultSettings.minutosDepois) {
-        await DatabaseService.salvarNotificationSettings(settingsLocal);
+        await _repository.salvarNotificationSettings(settingsLocal);
       }
 
       await _prefs.setBool(_inicializadoKey, true);
@@ -106,7 +114,8 @@ class StorageService extends ChangeNotifier {
   }
 
   Future<void> atualizarMensagemDoDia() async {
-    final msg = await DatabaseService.carregarMensagemDoDia();
+    if (!_repository.isConnected) return;
+    final msg = await _repository.carregarMensagemDoDia();
     if (msg != null && msg != _mensagemDoDia) {
       _mensagemDoDia = msg;
       notifyListeners();
@@ -159,9 +168,9 @@ class StorageService extends ChangeNotifier {
   Future<void> salvarRemedios(List<Remedio> remedios) async {
     await _salvarRemediosLocal(remedios);
     notifyListeners();
-    if (DatabaseService.isConnected) {
+    if (_repository.isConnected) {
       for (final r in remedios) {
-        await DatabaseService.salvarRemedio(r);
+        await _repository.salvarRemedio(r);
       }
     }
   }
@@ -171,8 +180,8 @@ class StorageService extends ChangeNotifier {
     lista.add(remedio);
     await _salvarRemediosLocal(lista);
     notifyListeners();
-    if (DatabaseService.isConnected) {
-      await DatabaseService.salvarRemedio(remedio);
+    if (_repository.isConnected) {
+      await _repository.salvarRemedio(remedio);
     }
   }
 
@@ -183,8 +192,8 @@ class StorageService extends ChangeNotifier {
       lista[index] = remedio;
       await _salvarRemediosLocal(lista);
       notifyListeners();
-      if (DatabaseService.isConnected) {
-        await DatabaseService.salvarRemedio(remedio);
+      if (_repository.isConnected) {
+        await _repository.salvarRemedio(remedio);
       }
     }
   }
@@ -199,8 +208,8 @@ class StorageService extends ChangeNotifier {
     await _salvarRegistrosLocal(registros);
 
     notifyListeners();
-    if (DatabaseService.isConnected) {
-      await DatabaseService.removerRemedio(id);
+    if (_repository.isConnected) {
+      await _repository.removerRemedio(id);
     }
   }
 
@@ -227,8 +236,8 @@ class StorageService extends ChangeNotifier {
     lista.add(registro);
     await _salvarRegistrosLocal(lista);
     notifyListeners();
-    if (DatabaseService.isConnected) {
-      await DatabaseService.adicionarRegistro(registro);
+    if (_repository.isConnected) {
+      await _repository.adicionarRegistro(registro);
     }
   }
 
@@ -240,8 +249,8 @@ class StorageService extends ChangeNotifier {
         r.data == DateTime(data.year, data.month, data.day) &&
         r.horarioPrevisto == horarioPrevisto);
     await _salvarRegistrosLocal(lista);
-    if (DatabaseService.isConnected) {
-      await DatabaseService.removerRegistro(remedioId, data, horarioPrevisto);
+    if (_repository.isConnected) {
+      await _repository.removerRegistro(remedioId, data, horarioPrevisto);
     }
     notifyListeners();
   }
@@ -252,8 +261,8 @@ class StorageService extends ChangeNotifier {
         r.remedioId == registro.remedioId &&
         r.dataHora.isAtSameMomentAs(registro.dataHora));
     await _salvarRegistrosLocal(lista);
-    if (DatabaseService.isConnected) {
-      await DatabaseService.removerRegistroEspecifico(registro);
+    if (_repository.isConnected) {
+      await _repository.removerRegistroEspecifico(registro);
     }
     notifyListeners();
   }
@@ -290,8 +299,8 @@ class StorageService extends ChangeNotifier {
       NotificationSettings settings) async {
     await _salvarNotificationSettingsLocal(settings);
     notifyListeners();
-    if (DatabaseService.isConnected) {
-      await DatabaseService.salvarNotificationSettings(settings);
+    if (_repository.isConnected) {
+      await _repository.salvarNotificationSettings(settings);
     }
   }
 }
