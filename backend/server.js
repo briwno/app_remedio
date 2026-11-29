@@ -96,6 +96,26 @@ const app = express();
 app.use(cors({ origin: CORS_ORIGIN === '*' ? true : CORS_ORIGIN.split(',') }));
 app.use(express.json());
 
+let initPromise = null;
+function ensureInitialized() {
+  if (!initPromise) {
+    initPromise = initDatabase().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
+}
+
+app.use(async (_req, res, next) => {
+  try {
+    await ensureInitialized();
+    next();
+  } catch (err) {
+    res.status(500).json({ error: 'Falha ao inicializar banco: ' + err.message });
+  }
+});
+
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
@@ -109,6 +129,24 @@ app.get('/api/mensagem-do-dia', async (_req, res) => {
   try {
     const { rows } = await pool.query('SELECT mensagem FROM mensagem_do_dia WHERE id = 1');
     res.json({ mensagem: rows[0]?.mensagem ?? 'Cuide-se bem, Nanay! 💜' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/mensagem-do-dia', async (req, res) => {
+  try {
+    const mensagem = String(req.body?.mensagem ?? '').trim();
+    if (!mensagem) {
+      return res.status(400).json({ error: 'Campo "mensagem" é obrigatório.' });
+    }
+    await pool.query(
+      `INSERT INTO mensagem_do_dia (id, mensagem)
+       VALUES (1, $1)
+       ON CONFLICT (id) DO UPDATE SET mensagem = EXCLUDED.mensagem`,
+      [mensagem]
+    );
+    res.json({ ok: true, mensagem });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -416,14 +454,23 @@ async function runPushSchedulerTick() {
   }
 }
 
-initDatabase()
-  .then(() => {
-    app.listen(PORT, () => {
-      console.log(`API Remédios da Nanay rodando na porta ${PORT}`);
+app.get('/api/cron/push', async (_req, res) => {
+  await runPushSchedulerTick();
+  res.json({ ok: true });
+});
+
+if (require.main === module) {
+  ensureInitialized()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`API Remédios da Nanay rodando na porta ${PORT}`);
+      });
+      setInterval(runPushSchedulerTick, 60 * 1000);
+    })
+    .catch((err) => {
+      console.error('Falha ao inicializar banco:', err);
+      process.exit(1);
     });
-    setInterval(runPushSchedulerTick, 60 * 1000);
-  })
-  .catch((err) => {
-    console.error('Falha ao inicializar banco:', err);
-    process.exit(1);
-  });
+}
+
+module.exports = app;
