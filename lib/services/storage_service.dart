@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as dev;
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/notification_settings.dart';
@@ -15,7 +17,10 @@ class StorageService extends ChangeNotifier {
   static const _registrosKey = 'registros';
   static const _inicializadoKey = 'inicializado';
   static const _notifSettingsKey = 'notification_settings';
+  static const _mensagemKey = 'mensagem_do_dia';
   static const _mensagemPadrao = 'Cuide-se bem, Nanay! 💜';
+  static const _frasePublicaUrl =
+      'https://briwno.github.io/app_remedio/frase.json';
 
   final RemedioRepository _repository;
   late SharedPreferences _prefs;
@@ -33,15 +38,22 @@ class StorageService extends ChangeNotifier {
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
+    final msgSalva = _prefs.getString(_mensagemKey);
+    if (msgSalva != null && msgSalva.isNotEmpty) {
+      _mensagemDoDia = msgSalva;
+    }
 
     await _repository.init();
 
     if (_repository.isConnected) {
       await _sincronizarComBanco();
       await atualizarMensagemDoDia();
-    } else if (!(_prefs.getBool(_inicializadoKey) ?? false)) {
-      await _criarRemediosPadrao();
-      await _prefs.setBool(_inicializadoKey, true);
+    } else {
+      if (!(_prefs.getBool(_inicializadoKey) ?? false)) {
+        await _criarRemediosPadrao();
+        await _prefs.setBool(_inicializadoKey, true);
+      }
+      unawaited(atualizarMensagemDoDia());
     }
   }
 
@@ -114,12 +126,36 @@ class StorageService extends ChangeNotifier {
   }
 
   Future<void> atualizarMensagemDoDia() async {
-    if (!_repository.isConnected) return;
-    final msg = await _repository.carregarMensagemDoDia();
-    if (msg != null && msg != _mensagemDoDia) {
+    String? msg;
+    if (_repository.isConnected) {
+      msg = await _repository.carregarMensagemDoDia();
+    } else {
+      msg = await _carregarFrasePublica();
+    }
+    if (msg != null && msg.isNotEmpty && msg != _mensagemDoDia) {
       _mensagemDoDia = msg;
+      await _prefs.setString(_mensagemKey, msg);
       notifyListeners();
     }
+  }
+
+  Future<String?> _carregarFrasePublica() async {
+    try {
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final uri = Uri.parse('$_frasePublicaUrl?t=$ts');
+      final res = await http.get(uri).timeout(const Duration(seconds: 5));
+      if (res.statusCode != 200) return null;
+      final data = jsonDecode(utf8.decode(res.bodyBytes));
+      if (data is Map<String, dynamic>) {
+        final msg = data['mensagem'];
+        if (msg is String && msg.trim().isNotEmpty) {
+          return msg.trim();
+        }
+      }
+    } catch (e) {
+      dev.log('StorageService._carregarFrasePublica: $e');
+    }
+    return null;
   }
 
   Future<void> _criarRemediosPadrao() async {

@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Painel da Frase — Remédios da Nanay</title>
+  <style>
+    :root {
+      --bg: #F0EBE3;
+      --card: #FFFFFF;
+      --teal: #44B4A6;
+      --teal-dark: #339488;
+      --text: #222222;
+      --muted: #666666;
+      --border: #E2DDD5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--card);
+      border-radius: 20px;
+      padding: 24px;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.06);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      color: var(--teal-dark);
+    }
+    p.sub {
+      margin: 0 0 20px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    textarea, input[type="password"] {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 15px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    textarea:focus, input[type="password"]:focus {
+      border-color: var(--teal);
+    }
+    textarea {
+      min-height: 96px;
+      resize: vertical;
+      margin-bottom: 14px;
+    }
+    .token-box {
+      margin-bottom: 16px;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 6px;
+      line-height: 1.4;
+    }
+    button {
+      width: 100%;
+      border: 0;
+      border-radius: 12px;
+      padding: 13px 16px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #fff;
+      background: var(--teal);
+      cursor: pointer;
+      transition: background 0.2s, opacity 0.2s;
+    }
+    button:hover { background: var(--teal-dark); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      display: none;
+      line-height: 1.4;
+    }
+    .status.ok { display: block; background: #E6F6F4; color: #1E6B62; }
+    .status.err { display: block; background: #FDECEC; color: #9F2B2B; }
+    .status.info { display: block; background: #F4F1EA; color: #555; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Frase da Página Inicial</h1>
+    <p class="sub">Altere a frase exibida no app sem mexer no código.</p>
+
+    <label for="frase">Frase atual / nova frase</label>
+    <textarea id="frase" placeholder="Ex: Cuide-se bem, Nanay! 💜"></textarea>
+
+    <div class="token-box">
+      <label for="token">Token do GitHub (salvo só neste navegador)</label>
+      <input id="token" type="password" placeholder="github_pat_..." autocomplete="off" />
+      <div class="hint">
+        Crie um Fine-grained Token no GitHub com permissão <b>Contents: Read &amp; Write</b> no repositório <code>briwno/app_remedio</code>. Ele fica salvo localmente neste aparelho.
+      </div>
+    </div>
+
+    <button id="salvarBtn" type="button">Salvar nova frase</button>
+    <div id="status" class="status"></div>
+  </div>
+
+  <script>
+    const OWNER = 'briwno';
+    const REPO = 'app_remedio';
+    const BRANCH = 'gh-pages';
+    const FILE_PATH = 'frase.json';
+    const TOKEN_KEY = 'nanay_gh_token';
+
+    const fraseEl = document.getElementById('frase');
+    const tokenEl = document.getElementById('token');
+    const salvarBtn = document.getElementById('salvarBtn');
+    const statusEl = document.getElementById('status');
+
+    function setStatus(type, msg) {
+      statusEl.className = 'status ' + type;
+      statusEl.textContent = msg;
+    }
+
+    function utf8ToBase64(str) {
+      const bytes = new TextEncoder().encode(str);
+      let bin = '';
+      bytes.forEach((b) => { bin += String.fromCharCode(b); });
+      return btoa(bin);
+    }
+
+    async function carregarFraseAtual() {
+      try {
+        const res = await fetch('./frase.json?t=' + Date.now(), { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && typeof data.mensagem === 'string') {
+            fraseEl.value = data.mensagem;
+          }
+        }
+      } catch (_) {}
+    }
+
+    tokenEl.value = localStorage.getItem(TOKEN_KEY) || '';
+    carregarFraseAtual();
+
+    salvarBtn.addEventListener('click', async () => {
+      const mensagem = fraseEl.value.trim();
+      const token = tokenEl.value.trim();
+
+      if (!mensagem) {
+        setStatus('err', 'Digite uma frase antes de salvar.');
+        return;
+      }
+      if (!token) {
+        setStatus('err', 'Informe o Token do GitHub.');
+        return;
+      }
+
+      localStorage.setItem(TOKEN_KEY, token);
+      salvarBtn.disabled = true;
+      setStatus('info', 'Salvando no GitHub...');
+
+      try {
+        const apiUrl = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${FILE_PATH}`;
+        const headers = {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        };
+
+        const getRes = await fetch(`${apiUrl}?ref=${BRANCH}&t=${Date.now()}`, { headers });
+        let sha = undefined;
+        if (getRes.ok) {
+          const fileData = await getRes.json();
+          sha = fileData.sha;
+        } else if (getRes.status !== 404) {
+          const errBody = await getRes.json().catch(() => ({}));
+          throw new Error(errBody.message || `Erro HTTP ${getRes.status}`);
+        }
+
+        const contentJson = JSON.stringify({ mensagem }, null, 2) + '\n';
+        const putRes = await fetch(apiUrl, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({
+            message: 'chore: atualizar frase da pagina inicial',
+            content: utf8ToBase64(contentJson),
+            branch: BRANCH,
+            ...(sha ? { sha } : {})
+          })
+        });
+
+        if (!putRes.ok) {
+          const errBody = await putRes.json().catch(() => ({}));
+          throw new Error(errBody.message || `Erro HTTP ${putRes.status}`);
+        }
+
+        setStatus('ok', 'Frase salva! O GitHub Pages atualizará em ~15–30 segundos e o app passará a mostrar a nova frase.');
+      } catch (err) {
+        setStatus('err', 'Falha ao salvar: ' + err.message);
+      } finally {
+        salvarBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
