@@ -125,20 +125,29 @@ class MainNavigation extends StatefulWidget {
   State<MainNavigation> createState() => _MainNavigationState();
 }
 
-class _MainNavigationState extends State<MainNavigation> {
+class _MainNavigationState extends State<MainNavigation>
+    with WidgetsBindingObserver {
   int _currentIndex = 0;
+  Timer? _syncTimer;
 
   late final List<Widget> _screens;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _screens = [
       HomeScreen(storage: widget.storage),
       HistoricoScreen(storage: widget.storage),
       RemediosScreen(storage: widget.storage),
       ConfiguracoesScreen(storage: widget.storage),
     ];
+
+    _syncTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted) {
+        unawaited(widget.storage.sincronizarAgora());
+      }
+    });
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await PermissionService.verificarEMostrarDialog(context);
@@ -152,6 +161,20 @@ class _MainNavigationState extends State<MainNavigation> {
   }
 
   @override
+  void dispose() {
+    _syncTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.storage.sincronizarAgora());
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(
@@ -160,7 +183,10 @@ class _MainNavigationState extends State<MainNavigation> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
-        onDestinationSelected: (i) => setState(() => _currentIndex = i),
+        onDestinationSelected: (i) {
+          setState(() => _currentIndex = i);
+          unawaited(widget.storage.sincronizarAgora());
+        },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),

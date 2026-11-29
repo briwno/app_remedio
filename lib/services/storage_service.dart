@@ -25,6 +25,7 @@ class StorageService extends ChangeNotifier {
   final RemedioRepository _repository;
   late SharedPreferences _prefs;
   String _mensagemDoDia = _mensagemPadrao;
+  bool _syncing = false;
 
   StorageService({RemedioRepository? repository})
       : _repository = repository ??
@@ -122,6 +123,70 @@ class StorageService extends ChangeNotifier {
       dev.log('Sync: sincronização concluída');
     } catch (e) {
       dev.log('Sync: erro na sincronização: $e');
+    }
+  }
+
+  /// Atualiza os dados locais a partir do backend remoto sem precisar
+  /// recarregar a página. Dispara `notifyListeners()` se algo mudou.
+  Future<void> sincronizarAgora() async {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      if (!_repository.isConnected) {
+        if (!AppConfig.hasRemoteApi) {
+          await atualizarMensagemDoDia();
+          return;
+        }
+        await _repository.init();
+        if (!_repository.isConnected) return;
+      }
+
+      final resultados = await Future.wait<dynamic>([
+        _repository.carregarRemedios(),
+        _repository.carregarRegistros(),
+        _repository.carregarNotificationSettings(),
+        _repository.carregarMensagemDoDia(),
+      ]);
+
+      final remediosDb = resultados[0] as List<Remedio>;
+      final registrosDb = resultados[1] as List<Registro>;
+      final settingsDb = resultados[2] as NotificationSettings;
+      final msgDb = resultados[3] as String?;
+
+      var mudou = false;
+
+      final remediosNovos = jsonEncode(remediosDb.map((r) => r.toJson()).toList());
+      if (remediosNovos != (_prefs.getString(_remediosKey) ?? '')) {
+        await _prefs.setString(_remediosKey, remediosNovos);
+        mudou = true;
+      }
+
+      final registrosNovos =
+          jsonEncode(registrosDb.map((r) => r.toJson()).toList());
+      if (registrosNovos != (_prefs.getString(_registrosKey) ?? '')) {
+        await _prefs.setString(_registrosKey, registrosNovos);
+        mudou = true;
+      }
+
+      final settingsNovos = jsonEncode(settingsDb.toJson());
+      if (settingsNovos != (_prefs.getString(_notifSettingsKey) ?? '')) {
+        await _prefs.setString(_notifSettingsKey, settingsNovos);
+        mudou = true;
+      }
+
+      if (msgDb != null && msgDb.isNotEmpty && msgDb != _mensagemDoDia) {
+        _mensagemDoDia = msgDb;
+        await _prefs.setString(_mensagemKey, msgDb);
+        mudou = true;
+      }
+
+      if (mudou) {
+        notifyListeners();
+      }
+    } catch (e) {
+      dev.log('Sync: erro ao atualizar em segundo plano: $e');
+    } finally {
+      _syncing = false;
     }
   }
 
